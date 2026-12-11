@@ -1,0 +1,71 @@
+{
+  "name": "project-time-tracker",
+  "productName": "Project Time Tracker",
+  "version": "2.0.0",
+  "description": "Project time tracker with charge codes",
+  "author": "Surya P Pandeya",
+  "copyright": "Copyright © 2026 Surya P Pandeya. All rights reserved.",
+  "license": "UNLICENSED",
+  "main": "main.js",
+  "bin": {
+    "time-tracker": "bin/time-tracker.js"
+  },
+  "scripts": {
+    "start": "electron .",
+    "build": "node build.js",
+    "installer": "node make-installer.js"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "26.18.0",
+    "rcedit": "^5.0.2"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  },
+  "build": {
+    "appId": "com.projecttimetracker.app",
+    "productName": "Project Time Tracker",
+    "directories": {
+      "output": "out/installer-build"
+    },
+    "files": [
+      "package.json",
+      "main.js",
+      "preload.js",
+      "storage.js",
+      "report-core.js",
+      "index.html",
+      "widget.html",
+      "icon.ico",
+      "splash.html",
+      "defaults.local.json"
+    ],
+    "electronDist": "node_modules/electron/dist",
+    "electronVersion": "33.4.11",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Project Time Tracker",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "artifactName": "Project Time Tracker Setup ${version}.${ext}"
+    },
+    "copyright": "Copyright © 2026 Surya P Pandeya. All rights reserved."
+  }
+}

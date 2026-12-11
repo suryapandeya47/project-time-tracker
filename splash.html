@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Copyright © 2026 Surya P Pandeya. All rights reserved. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project Time Tracker</title>
+<style>
+  :root{ --bg:#171b21; --ink:#e6e8eb; --muted:#9aa3ae; --accent:#16a34a; }
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;user-select:none;cursor:default;
+    font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;
+    border-top:4px solid var(--accent);box-sizing:border-box;padding:0 18px}
+  img{width:56px;height:56px}
+  h1{margin:4px 0 0;font-size:19px;letter-spacing:.01em}
+  .ver{color:var(--muted);font-size:12px}
+  .copy{margin-top:10px;color:var(--muted);font-size:11.5px}
+</style>
+</head>
+<body title="Click to close">
+  <img src="icon.ico" alt="">
+  <h1>Project Time Tracker</h1>
+  <div class="ver" id="ver"></div>
+  <div class="copy" id="copy"></div>
+<script>
+  // name / version / copyright come from package.json via the main process (query string)
+  const q = new URLSearchParams(location.search);
+  document.getElementById("ver").textContent = "Version " + (q.get("v") || "");
+  document.getElementById("copy").textContent = q.get("c") || "";
+  document.addEventListener("click", () => window.close());
+</script>
+</body>
+</html>
