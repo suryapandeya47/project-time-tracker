@@ -17,6 +17,19 @@ contextBridge.exposeInMainWorld("desktop", {
   onShowAbout: cb => on("show-about", cb),
   /** The default charge codes / project titles (defaults.local.json, or the built-in examples). */
   defaults: () => ipcRenderer.invoke("app:defaults"),
+
+  /** Work hours: { enabled, start "HH:MM", end "HH:MM", days [0=Sun..6], autoStart, endCheck } */
+  workHours: {
+    get: () => ipcRenderer.invoke("workhours:get"),
+    set: w => ipcRenderer.invoke("workhours:set", w),
+  },
+  /** The start-of-day / end-of-shift question window. */
+  ask: {
+    info: () => ipcRenderer.invoke("ask:info"),
+    start: (projectId, code) => ipcRenderer.invoke("ask:start", projectId, code),
+    end: stillWorking => ipcRenderer.invoke("ask:end", stillWorking),
+    close: () => ipcRenderer.send("ask:close"),
+  },
   quit: () => ipcRenderer.send("quit"),
   minimize: () => ipcRenderer.send("minimize"),
   dragStart: (dx, dy) => ipcRenderer.send("drag-start", dx, dy),

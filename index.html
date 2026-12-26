@@ -105,6 +105,12 @@
   .modal p{margin:0 0 16px;color:var(--muted)}
   .modal .btns{display:flex;gap:8px;flex-wrap:wrap}
   .modal .btns button:first-child{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .whdays button{padding:6px 0;font-size:12px;font-weight:600}
+  #whBody.off{opacity:.5}
+  .modal .box.pedit{width:min(420px,100%)}
+  .modal .box.pedit h3{margin-bottom:4px}
+  .modal .box.pedit .btns{margin-top:16px}
+  .peerr{margin-top:10px;color:var(--stop);font-weight:600;font-size:13px}
   .modal .box.about{text-align:center;min-width:300px}
   .modal .box.about h3{margin-top:8px}
   .modal .box.about .aver{margin:0 0 10px}
@@ -136,6 +142,24 @@
   </select>
   <span class="sstat" id="sStatus" role="status"></span>
   <span class="notice" id="sNotice" hidden></span>
+</div>
+<div class="modal" id="projEdit" role="dialog" aria-modal="true" aria-labelledby="peTitle" hidden>
+  <form class="box pedit" id="peForm" autocomplete="off">
+    <h3 id="peTitle">Edit project</h3>
+    <label for="peName">Job Number</label>
+    <input id="peName" maxlength="40" required>
+    <label for="peType">Project title</label>
+    <select id="peType"></select>
+    <label for="peNum">Project number</label>
+    <input id="peNum" class="num" maxlength="40" required>
+    <label for="peDesc">Short description</label>
+    <textarea id="peDesc" maxlength="200" placeholder="What is this work about?"></textarea>
+    <div class="peerr" id="peErr" role="alert" hidden></div>
+    <div class="btns">
+      <button type="submit">Save</button>
+      <button type="button" id="peCancel">Cancel</button>
+    </div>
+  </form>
 </div>
 <div class="modal" id="about" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" hidden>
   <div class="box about">
@@ -176,6 +200,29 @@
       <textarea id="pdesc" maxlength="200" placeholder="What is this work about?"></textarea>
       <button class="primary" type="submit">Add project</button>
     </form>
+   </section>
+
+   <section class="card" id="whCard">
+    <h2>Work hours</h2>
+    <label class="row" style="font-weight:600;margin-top:0"><input id="whOn" type="checkbox" style="width:auto"> Use work hours</label>
+    <div id="whBody">
+      <div class="row">
+        <div style="flex:1"><label for="whStart">Start</label><input id="whStart" type="time" value="08:00"></div>
+        <div style="flex:1"><label for="whEnd">End</label><input id="whEnd" type="time" value="17:00"></div>
+      </div>
+      <label>Work days</label>
+      <div class="seg whdays" id="whDays">
+        <button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button>
+        <button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button>
+        <button type="button" data-d="0">Sun</button>
+      </div>
+      <label class="row" style="font-weight:400;align-items:flex-start"><input id="whAuto" type="checkbox" style="width:auto;margin-top:3px">
+        <span>Open the tracker when my work day starts and ask which project I'm working on</span></label>
+      <label class="row" style="font-weight:400;align-items:flex-start"><input id="whEndChk" type="checkbox" style="width:auto;margin-top:3px">
+        <span>When my shift ends, pause a running timer and ask if I'm still working</span></label>
+    </div>
+    <button class="primary" type="button" id="whSave">Save work hours</button>
+    <div class="hint" id="whMsg" role="status"></div>
    </section>
 
    <section class="card">
@@ -486,11 +533,38 @@ function setCode(id, code){
   }
   save(); renderList();
 }
-function editDesc(id){
+// ---- Edit project dialog (Electron has no prompt(), so the old description prompt did nothing) ----
+let editingProj = null;
+function editProj(id){
   const p = projById(id);
-  const d = prompt("Short description for " + p.name, p.desc);
-  if (d !== null){ p.desc = d.trim().slice(0,200); save(); renderList(); }
+  if (!p) return;
+  editingProj = id;
+  const names = data.titles.map(t => t.name);
+  if (p.type && !names.includes(p.type)) names.push(p.type);
+  $("peType").innerHTML = names.map(n => `<option>${esc(n)}</option>`).join("");
+  $("peType").value = p.type;
+  $("peName").value = p.name; $("peNum").value = p.number; $("peDesc").value = p.desc || "";
+  $("peErr").hidden = true;
+  $("projEdit").hidden = false;
+  $("peName").focus();
 }
+function closeProjEdit(){ $("projEdit").hidden = true; editingProj = null; }
+$("peCancel").onclick = closeProjEdit;
+$("projEdit").addEventListener("click", e => { if (e.target === $("projEdit")) closeProjEdit(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("projEdit").hidden) closeProjEdit(); });
+$("peForm").onsubmit = e => {
+  e.preventDefault();
+  const p = projById(editingProj);
+  if (!p){ closeProjEdit(); return; }
+  const name = $("peName").value.trim(), number = $("peNum").value.trim();
+  const err = m => { $("peErr").textContent = m; $("peErr").hidden = false; };
+  if (!name) return err("Type a job number.");
+  if (!number) return err("Type a project number.");
+  if (data.projects.some(x => x.id !== p.id && x.number.toLowerCase() === number.toLowerCase())) return err(`${number} is already used by another project.`);
+  Object.assign(p, { name, type: $("peType").value, number, desc: $("peDesc").value.trim().slice(0, 200) });
+  closeProjEdit();
+  save(); refreshAll();
+};
 function removeProj(id){
   const p = projById(id);
   const n = data.entries.filter(e => e.projectId === id).length;
@@ -527,7 +601,7 @@ function renderList(){
         <div class="big" data-today="${p.id}">00:00:00</div>
         <div class="small">today · total <span data-total="${p.id}">00:00:00</span></div>
         <div class="actions">
-          <button onclick="editDesc('${p.id}')">Edit</button>
+          <button onclick="editProj('${p.id}')" aria-label="Edit ${esc(p.name)}">Edit</button>
           <button onclick="removeProj('${p.id}')">Delete</button>
         </div>
       </div>
@@ -780,6 +854,45 @@ function showRecover(p){
 }
 for (const [id, choice] of [["recStop","stop"], ["recKeep","keep"], ["recDiscard","discard"]])
   $(id).onclick = () => { showRecover(null); desk.data.resolveRecover(choice); };
+
+// ---------- Work hours (saved per computer by the main process) ----------
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const hmText = s => { const [h, m] = s.split(":").map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); };
+function whDaysText(days){
+  const s = [...days].sort().join(",");
+  if (s === "1,2,3,4,5") return "Mon–Fri";
+  if (s === "0,1,2,3,4,5,6") return "every day";
+  return [1, 2, 3, 4, 5, 6, 0].filter(d => days.includes(d)).map(d => DAY_NAMES[d]).join(", ");
+}
+function whSummary(w){
+  if (!w.enabled) return "Work hours are off.";
+  const parts = [`${hmText(w.start)} – ${hmText(w.end)}, ${whDaysText(w.days)}.`];
+  if (w.autoStart) parts.push(`The tracker opens at ${hmText(w.start)} and asks what you're working on.`);
+  if (w.endCheck) parts.push(`At ${hmText(w.end)} a running timer is paused and you're asked if you're still working.`);
+  return parts.join(" ");
+}
+function whShow(w){
+  $("whOn").checked = w.enabled; $("whStart").value = w.start; $("whEnd").value = w.end;
+  $("whAuto").checked = w.autoStart; $("whEndChk").checked = w.endCheck;
+  document.querySelectorAll("#whDays button").forEach(b => b.classList.toggle("on", w.days.includes(+b.dataset.d)));
+  $("whBody").classList.toggle("off", !w.enabled);
+  $("whMsg").textContent = whSummary(w);
+}
+document.querySelectorAll("#whDays button").forEach(b => b.onclick = () => b.classList.toggle("on"));
+$("whOn").onchange = () => $("whBody").classList.toggle("off", !$("whOn").checked);
+$("whSave").onclick = async () => {
+  if (!(window.desktop && window.desktop.workHours)) return;
+  const w = { enabled: $("whOn").checked, start: $("whStart").value, end: $("whEnd").value,
+    days: [...document.querySelectorAll("#whDays button.on")].map(b => +b.dataset.d),
+    autoStart: $("whAuto").checked, endCheck: $("whEndChk").checked };
+  $("whSave").disabled = true; $("whMsg").textContent = "Saving…";
+  const r = await window.desktop.workHours.set(w);
+  $("whSave").disabled = false;
+  if (r.settings) whShow(r.settings);
+  $("whMsg").textContent = r.ok ? "Saved. " + whSummary(r.settings) : r.error;
+};
+if (window.desktop && window.desktop.workHours) window.desktop.workHours.get().then(whShow);
+else $("whCard").hidden = true;      // opened as a plain web page: no desktop features
 
 // ---------- About: name, version, copyright (from package.json via the main process) ----------
 async function showAbout(){

@@ -1,0 +1,131 @@
+<!doctype html>
+<!-- Copyright © 2026 Surya P Pandeya. All rights reserved. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project Time Tracker</title>
+<style>
+  :root{ --bg:#ffffff; --ink:#1b1f24; --muted:#6b7280; --line:#d9dde3; --chip:#eef2f7; --accent:#16a34a;
+    --direct:#1d4ed8; --indirect:#b45309; --stop:#dc2626; }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#171b21; --ink:#e6e8eb; --muted:#9aa3ae; --line:#323944; --chip:#262d36; --direct:#4c8dff; --indirect:#e0922f; }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{padding:20px 22px;border-top:4px solid var(--accent)}
+  h1{font-size:18px;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 14px;font-size:13px}
+  label{display:block;font-size:12px;font-weight:600;margin:10px 0 4px;color:var(--muted)}
+  select{width:100%;font:inherit;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--chip);color:var(--ink)}
+  .seg{display:flex;gap:6px}
+  .seg button{flex:1;font:inherit;font-weight:700;font-size:12px;padding:7px 0;border-radius:8px;cursor:pointer;
+    border:1px solid var(--line);background:var(--chip);color:var(--ink)}
+  .seg button.on[data-c=DIRECT]{background:var(--direct);border-color:var(--direct);color:#fff}
+  .seg button.on[data-c=INDIRECT]{background:var(--indirect);border-color:var(--indirect);color:#fff}
+  .btns{display:flex;gap:8px;margin-top:18px}
+  .btns button{font:inherit;font-weight:600;padding:9px 14px;border-radius:8px;cursor:pointer;border:1px solid var(--line);background:var(--chip);color:var(--ink)}
+  .btns button.pri{background:var(--accent);border-color:var(--accent);color:#fff;flex:1}
+  .err{color:var(--stop);font-weight:600;font-size:13px;margin-top:10px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<!-- start of the work day -->
+<section id="start" hidden>
+  <h1>Which project are you working on?</h1>
+  <p class="sub" id="startSub">Your work day has started.</p>
+  <div class="seg" id="seg">
+    <button type="button" data-c="DIRECT">DIRECT</button>
+    <button type="button" data-c="INDIRECT">INDIRECT</button>
+  </div>
+  <div id="projWrap">
+    <label for="proj">Project</label>
+    <select id="proj"></select>
+  </div>
+  <label for="code">Charge code</label>
+  <select id="code"></select>
+  <div class="err" id="err" role="alert" hidden></div>
+  <div class="btns">
+    <button type="button" class="pri" id="go">▶ Start timer</button>
+    <button type="button" id="later">Not now</button>
+  </div>
+</section>
+
+<!-- end of the shift -->
+<section id="end" hidden>
+  <h1>Are you still working?</h1>
+  <p class="sub" id="endSub">Your shift has ended.</p>
+  <div class="btns">
+    <button type="button" class="pri" id="yes">Yes, keep tracking</button>
+    <button type="button" id="no">No, I'm done</button>
+  </div>
+</section>
+
+<script src="report-core.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const core = window.ReportCore, desk = window.desktop;
+const kind = new URLSearchParams(location.search).get("kind") === "end" ? "end" : "start";
+const fmtHm = t => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const hmText = s => { const [h, m] = s.split(":").map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return fmtHm(d); };
+let data = null, cat = "DIRECT", code = "", proj = "";
+
+function render(){
+  document.querySelectorAll("#seg button").forEach(b => b.classList.toggle("on", b.dataset.c === cat));
+  const codes = core.sortCodes(data.codes).filter(c => !c.leave && c.type === cat);
+  if (!codes.some(c => c.id === code)) code = codes[0] ? codes[0].id : "";
+  $("code").innerHTML = codes.length ? codes.map(c => `<option value="${esc(c.id)}" ${c.id === code ? "selected" : ""}>${esc(c.id)} · ${esc(c.label)}</option>`).join("")
+    : `<option value="">No ${cat.toLowerCase()} codes</option>`;
+  $("projWrap").hidden = cat !== "DIRECT";
+  if (!data.projects.some(p => p.id === proj)) proj = "";
+  $("proj").innerHTML = `<option value="" ${proj ? "" : "selected"} disabled>— Pick project —</option>` +
+    data.projects.map(p => `<option value="${esc(p.id)}" ${p.id === proj ? "selected" : ""}>${esc(p.name)} · ${esc(p.type)} · ${esc(p.number)}</option>`).join("");
+}
+function setErr(m){ $("err").textContent = m || ""; $("err").hidden = !m; }
+
+async function bootStart(info){
+  $("start").hidden = false;
+  $("startSub").textContent = `Your work day started at ${hmText(info.start)}. Pick what you're working on to start the timer.`;
+  // pre-select what you worked on last
+  const last = [...data.entries].sort((a, b) => b.end - a.end).find(e => e.code && data.codes.some(c => c.id === e.code && !c.leave));
+  if (last){
+    const c = data.codes.find(c => c.id === last.code);
+    cat = c.type; code = c.id; proj = c.type === "DIRECT" ? (last.projectId || "") : "";
+  } else if (!data.codes.some(c => c.type === "DIRECT" && !c.leave)) cat = "INDIRECT";
+  render();
+  document.querySelectorAll("#seg button").forEach(b => b.onclick = () => { cat = b.dataset.c; setErr(""); render(); });
+  $("code").onchange = () => { code = $("code").value; setErr(""); };
+  $("proj").onchange = () => { proj = $("proj").value; setErr(""); };
+  $("go").onclick = async () => {
+    if (!code) return setErr("Pick a charge code.");
+    if (cat === "DIRECT" && !proj) return setErr(data.projects.length ? "A direct code needs a project." : "A direct code needs a project: add one in the tracker first.");
+    const r = await desk.ask.start(cat === "DIRECT" ? proj : null, code);
+    if (!r.ok) setErr(r.error);
+  };
+  $("later").onclick = () => desk.ask.close();
+  $("go").focus();
+}
+
+function bootEnd(info){
+  $("end").hidden = false;
+  const p = info.paused;
+  $("endSub").textContent = (info.shiftEnd ? `Your shift ended at ${fmtHm(info.shiftEnd)}. ` : "Your shift has ended. ") +
+    (p ? `Your timer (${p.label}) was paused at ${fmtHm(p.at)}. Keep tracking to count the time since then too.` : "");
+  if (!p){ $("yes").hidden = true; $("no").textContent = "Close"; }
+  $("yes").onclick = () => desk.ask.end(true);
+  $("no").onclick = () => desk.ask.end(false);
+  $("yes").focus();
+}
+
+(async function boot(){
+  if (desk.defaults) core.setDefaults(await desk.defaults());
+  data = (await desk.data.load(null)).state;
+  desk.data.onChanged(state => { data = state; if (kind === "start") render(); });
+  const info = await desk.ask.info();
+  if (kind === "end") bootEnd(info); else await bootStart(info);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") desk.ask.close(); });
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
   "name": "project-time-tracker",
   "productName": "Project Time Tracker",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Project time tracker with charge codes",
   "author": "Surya P Pandeya",
   "copyright": "Copyright © 2026 Surya P Pandeya. All rights reserved.",
@@ -39,6 +39,7 @@
       "widget.html",
       "icon.ico",
       "splash.html",
+      "ask.html",
       "defaults.local.json"
     ],
     "electronDist": "node_modules/electron/dist",

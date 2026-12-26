@@ -73,9 +73,9 @@
   body.tb.running .circle .icon{width:14px;height:14px;clip-path:none;border-radius:2px}
   body.tb .circle .lbl{font-size:16px;margin:0;letter-spacing:.05em}
   body.tb .circle .time{font-size:15px;margin:0}
-  /* the ▲ list button only shows next to START; while running the bar is just ■ STOP + time */
-  body.tb.running .more{display:none}
-  body.tb.running .circle{padding-right:8px}
+  /* ▲ shows next to both START and STOP (to switch code mid-timer, open the tracker...);
+     while running the bar is a little tighter so ■ STOP + time still fit beside it */
+  body.tb.running .circle{gap:6px;padding-left:28px}
   body.tb .circle .sub{display:none}   /* project + code show in the hover label instead */
   /* hover label above the bar: project and code */
   .tip{order:1;flex:none;align-self:stretch;display:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;

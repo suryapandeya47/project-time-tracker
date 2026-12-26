@@ -146,7 +146,7 @@ function createWidget(){
   clearInterval(topTimer);
   if (mode === "taskbar") topTimer = setInterval(() => {
     if (widget && !widget.isDestroyed() && widget.isVisible()){ widget.setAlwaysOnTop(true, "screen-saver"); widget.moveTop(); }
-  }, 1500);
+  }, 500);   // also catches the taskbar being raised from the keyboard (Windows key, Alt+Tab)
   // stay off the taskbar's icons: now, and whenever they change
   clearInterval(avoidTimer); avoidTimer = null;
   if (mode === "taskbar"){
@@ -636,12 +636,239 @@ function resolveRecover(choice){
 }
 
 // =====================================================================
+// Work hours (settings in config.json, per computer)
+//  - start of the work day: ask "Which project are you working on?" (once per day), and
+//    optionally have Windows Task Scheduler open the app at the start time
+//  - end of the shift: a timer still running is paused at the end time and the user is asked
+//    "Are you still working?" (Yes resumes from the end time, so no minutes are lost)
+// =====================================================================
+const WH_DEFAULT = { enabled: false, start: "08:00", end: "17:00", days: [1, 2, 3, 4, 5], autoStart: true, endCheck: true };
+const TASK_NAME = process.env.TIME_TRACKER_TASK_NAME || "Project Time Tracker - work start";
+const WH_CHECK_MS = 20 * 1000;
+const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const hmToMin = s => { const [h, m] = String(s).split(":").map(Number); return h * 60 + m; };
+const fmtHm = t => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+let askWin = null, paused = null;          // paused: { projectId, code, at, label } after a shift-end pause
+
+function getWorkHours(){
+  const c = (store && store.readConfig().workHours) || {};
+  const w = { ...WH_DEFAULT, ...c };
+  if (!HM_RE.test(w.start)) w.start = WH_DEFAULT.start;
+  if (!HM_RE.test(w.end)) w.end = WH_DEFAULT.end;
+  w.days = Array.isArray(w.days) ? [...new Set(w.days.map(Number).filter(d => d >= 0 && d <= 6))].sort() : WH_DEFAULT.days;
+  return w;
+}
+/** The shift that matters at `now` (today's, or yesterday's for an overnight shift), or null. */
+function currentShift(w, now = Date.now()){
+  const s = hmToMin(w.start), e = hmToMin(w.end);
+  let best = null;
+  for (const back of [1, 0]) {
+    const day = new Date(now); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - back);
+    if (!w.days.includes(day.getDay())) continue;
+    const start = day.getTime() + s * 60000;
+    let end = day.getTime() + e * 60000;
+    if (end <= start) end += 86400000;                 // overnight shift, e.g. 22:00 to 06:00
+    if (now >= start - 0 && now < end + 12 * 3600000) best = { key: core.ymd(start), start, end };
+  }
+  return best;
+}
+function whLog(){ return (store.readConfig().workHoursLog) || {}; }
+function setWhLog(patch){ const cfg = store.readConfig(); store.writeConfig({ ...cfg, workHoursLog: { ...(cfg.workHoursLog || {}), ...patch } }); }
+
+function checkWorkHours(){
+  if (!store || !S.state) return;
+  const w = getWorkHours();
+  if (!w.enabled) return;
+  const now = Date.now(), sh = currentShift(w, now);
+  if (!sh) return;
+  const log = whLog(), t = core.runningTimer(S.state);
+  // start of the work day: ask once, if nothing is being timed yet
+  if (now >= sh.start && now < sh.end && log.asked !== sh.key) {
+    setWhLog({ asked: sh.key });
+    if (!t && !S.recover) { store.log("work day started: asking which project"); showAsk("start"); }
+  }
+  // end of the shift: pause a timer that ran into it and ask
+  if (w.endCheck && now >= sh.end && log.ended !== sh.key) {
+    setWhLog({ ended: sh.key });
+    if (t && t.start < sh.end && !S.recover) pauseAtShiftEnd(sh.end, t);
+  }
+}
+
+function closeRunningIn(st, at){
+  for (const p of st.projects) {
+    if (!p.running) continue;
+    if (at - p.running.start >= 1000) st.entries.push({ id: crypto.randomUUID(), projectId: p.id, code: p.running.code, start: p.running.start, end: at });
+    p.running = null;
+  }
+  if (st.loose) {
+    if (at - st.loose.start >= 1000) st.entries.push({ id: crypto.randomUUID(), projectId: null, code: st.loose.code, start: st.loose.start, end: at });
+    st.loose = null;
+  }
+}
+function startIn(st, projectId, code, at){
+  const p = projectId ? st.projects.find(x => x.id === projectId) : null;
+  if (p){ p.code = code; p.running = { start: at, code }; }
+  else st.loose = { start: at, code };
+}
+function timerLabel(st, projectId, code){
+  const p = projectId ? st.projects.find(x => x.id === projectId) : null;
+  return p ? `${p.name} · ${code}` : code || "timer";
+}
+
+function pauseAtShiftEnd(endAt, t){
+  const st = structuredClone(S.state);
+  const projectId = t.kind === "project" ? t.project.id : null;
+  const at = Math.max(endAt, t.start);
+  closeRunningIn(st, at);
+  paused = { projectId, code: t.code, at, label: timerLabel(st, projectId, t.code) };
+  accept(st, null);
+  store.log(`shift ended: paused "${paused.label}" at ${new Date(at).toISOString()}`);
+  notify("Shift ended. Are you still working?", `Your timer (${paused.label}) was paused at ${fmtHm(at)}.`);
+  showAsk("end");
+}
+
+/** Start a timer now (from the start-of-day prompt). Stops any other timer first. */
+function startTimerNow(projectId, code){
+  if (!S.state) return { ok: false, error: "Data is not loaded yet" };
+  const c = S.state.codes.find(x => x.id === code);
+  if (!c) return { ok: false, error: "Pick a charge code" };
+  if (c.type === "DIRECT" && !S.state.projects.some(p => p.id === projectId)) return { ok: false, error: "A direct code needs a project" };
+  const st = structuredClone(S.state), now = Date.now();
+  closeRunningIn(st, now);
+  startIn(st, c.type === "DIRECT" ? projectId : null, code, now);
+  paused = null;
+  store.log(`started from the work-day prompt: ${timerLabel(st, projectId, code)}`);
+  return accept(st, null);
+}
+/** "Are you still working?" Yes resumes from the pause, so the time in between is counted. */
+function answerShiftEnd(stillWorking){
+  const p = paused; paused = null;
+  if (!stillWorking || !p || !S.state) { if (p) store.log("shift ended: user is done"); return { ok: true }; }
+  if (core.runningTimer(S.state)) return { ok: true };            // something else was started meanwhile
+  const st = structuredClone(S.state);
+  startIn(st, p.projectId && st.projects.some(x => x.id === p.projectId) ? p.projectId : null, p.code, p.at);
+  store.log(`shift ended: still working, resumed "${p.label}" from ${new Date(p.at).toISOString()}`);
+  return accept(st, null);
+}
+
+function notify(title, body){
+  try {
+    const { Notification } = require("electron");
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body, icon: ICON });
+    n.on("click", () => { if (askWin && !askWin.isDestroyed()){ askWin.show(); askWin.focus(); } });
+    n.show();
+  } catch (e) { store.log(`notification failed: ${e.message}`); }
+}
+
+/** The start-of-day / end-of-shift question, as a small window on top of everything. */
+function showAsk(kind){
+  if (askWin && !askWin.isDestroyed()) askWin.close();
+  const w = 440, h = kind === "start" ? 400 : 215, wa = screen.getPrimaryDisplay().workArea;
+  askWin = new BrowserWindow({
+    x: Math.round(wa.x + (wa.width - w) / 2), y: Math.round(wa.y + (wa.height - h) / 2), width: w, height: h,
+    resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
+    autoHideMenuBar: true, show: false, title: "Project Time Tracker", icon: ICON, backgroundColor: "#171b21",
+    webPreferences: { preload: path.join(__dirname, "preload.js") },
+  });
+  askWin.setAlwaysOnTop(true, "screen-saver");
+  askWin.loadFile("ask.html", { query: { kind } });
+  askWin.once("ready-to-show", () => { if (askWin && !askWin.isDestroyed()){ askWin.show(); askWin.focus(); askWin.flashFrame(true); } });
+  askWin.on("closed", () => { askWin = null; });
+  if (kind === "start") notify("Your work day has started", "Which project are you working on?");
+}
+
+// ---- Windows Task Scheduler: open the app at the start of the work day ----
+const xmlEsc = s => String(s).replace(/[<>&"']/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]));
+const DAY_TAGS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+function taskXml(w){
+  const today = core.ymd(Date.now());
+  // packaged: the app's exe; from source (npm start): electron.exe + the app folder
+  const cmd = process.execPath, args = (app.isPackaged ? "" : `"${app.getAppPath()}" `) + "--work-start";
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Opens Project Time Tracker at the start of your work day (set in the tracker under Work hours).</Description></RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>${today}T${w.start}:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek><DaysOfWeek>${w.days.map(d => `<${DAY_TAGS[d]} />`).join("")}</DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>${xmlEsc(cmd)}</Command><Arguments>${xmlEsc(args)}</Arguments></Exec></Actions>
+</Task>`;
+}
+function schtasks(args){
+  return new Promise(resolve => require("child_process").execFile("schtasks.exe", args, { windowsHide: true },
+    (err, stdout, stderr) => resolve({ ok: !err, out: String(stdout || "") + String(stderr || "") })));
+}
+async function syncStartTask(w){
+  if (process.platform !== "win32") return { ok: true };
+  if (w.enabled && w.autoStart && w.days.length){
+    const file = path.join(app.getPath("temp"), `ptt-task-${process.pid}.xml`);
+    fs.writeFileSync(file, "﻿" + taskXml(w), "utf16le");
+    const r = await schtasks(["/Create", "/TN", TASK_NAME, "/XML", file, "/F"]);
+    try { fs.unlinkSync(file); } catch {}
+    store.log(r.ok ? `start task set: ${w.start} on days ${w.days.join(",")}` : `start task failed: ${r.out.trim()}`);
+    return r.ok ? { ok: true } : { ok: false, error: "Couldn't set up the automatic start: " + r.out.trim() };
+  }
+  const q = await schtasks(["/Query", "/TN", TASK_NAME]);
+  if (q.ok){ const d = await schtasks(["/Delete", "/TN", TASK_NAME, "/F"]); store.log(d.ok ? "start task removed" : `start task remove failed: ${d.out.trim()}`); }
+  return { ok: true };
+}
+async function setWorkHours(input){
+  const w = { ...getWorkHours(), ...(input || {}) };
+  if (!HM_RE.test(w.start) || !HM_RE.test(w.end)) return { ok: false, error: "Enter a start and end time." };
+  if (w.start === w.end) return { ok: false, error: "Start and end can't be the same time." };
+  w.days = [...new Set((w.days || []).map(Number).filter(d => d >= 0 && d <= 6))].sort();
+  if (w.enabled && !w.days.length) return { ok: false, error: "Pick at least one work day." };
+  w.enabled = !!w.enabled; w.autoStart = !!w.autoStart; w.endCheck = !!w.endCheck;
+  const clean = { enabled: w.enabled, start: w.start, end: w.end, days: w.days, autoStart: w.autoStart, endCheck: w.endCheck };
+  // a change takes effect today: the start question can come again, but a shift whose end has
+  // already passed doesn't pause the timer you're running right now
+  const sh = currentShift(clean);
+  const log = sh && Date.now() >= sh.end ? { ended: sh.key } : {};
+  store.writeConfig({ ...store.readConfig(), workHours: clean, workHoursLog: log });
+  store.log(`work hours: ${clean.enabled ? `${clean.start}-${clean.end} days ${clean.days.join(",")}` : "off"}`);
+  const r = await syncStartTask(clean);
+  setTimeout(checkWorkHours, 1500);
+  return { ...r, settings: clean };
+}
+setInterval(checkWorkHours, WH_CHECK_MS);
+
+// =====================================================================
 // IPC
 // =====================================================================
 ipcMain.on("open-tracker", () => openTracker());
 ipcMain.on("open-about", () => openTracker(true));
 ipcMain.handle("app:about", () => ({ name: app.getName(), version: app.getVersion(), copyright: COPYRIGHT }));
 ipcMain.handle("app:defaults", () => ({ codes: core.defaultCodes(), titles: core.defaultTitles() }));
+ipcMain.handle("workhours:get", () => getWorkHours());
+ipcMain.handle("workhours:set", (_e, w) => setWorkHours(w));
+ipcMain.handle("ask:info", () => {
+  const w = getWorkHours(), sh = currentShift(w);
+  return { paused, start: w.start, end: w.end, shiftEnd: sh ? sh.end : null };
+});
+ipcMain.handle("ask:start", (_e, projectId, code) => {
+  const r = startTimerNow(projectId, code);
+  if (r.ok && askWin && !askWin.isDestroyed()) askWin.close();
+  return r;
+});
+ipcMain.handle("ask:end", (_e, stillWorking) => {
+  const r = answerShiftEnd(!!stillWorking);
+  if (askWin && !askWin.isDestroyed()) askWin.close();
+  return r;
+});
+ipcMain.on("ask:close", () => { if (askWin && !askWin.isDestroyed()) askWin.close(); });
 ipcMain.on("quit", () => app.quit());
 ipcMain.on("minimize", () => widget && widget.minimize());
 // Dragging: the window follows the real cursor, read here in main, as an absolute offset from
@@ -714,8 +941,22 @@ function checkHot(){
     : x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
   const ignore = !(onShape || dragging);
   if (ignore !== ignoring){ ignoring = ignore; widget.setIgnoreMouseEvents(ignore, { forward: true }); }
+  keepAboveTaskbar(c, inside);
 }
 setInterval(checkHot, 40);
+
+// Clicking the taskbar raises it above every other always-on-top window, the bar included.
+// While the mouse is over the taskbar (or the bar), put the bar back on top on every check (~40 ms)
+// instead of waiting for the slower general re-check.
+let lastRaise = 0;
+function keepAboveTaskbar(c, inside){
+  if (mode !== "taskbar" || !widget.isVisible() || Date.now() - lastRaise < 35) return;
+  const d = screen.getDisplayNearestPoint(c), tb = taskbarRect(d);
+  const overTaskbar = c.y >= tb.y - 2 && c.y <= tb.y + tb.height + 2 && c.x >= d.bounds.x && c.x < d.bounds.x + d.bounds.width;
+  if (!overTaskbar && !inside) return;
+  lastRaise = Date.now();
+  widget.moveTop();
+}
 ipcMain.handle("widget:getMode", () => mode);
 ipcMain.handle("widget:setMode", (_e, m) => setMode(m));
 
@@ -787,7 +1028,11 @@ function switchFolder(folder){
 // =====================================================================
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => { if (widget){ widget.show(); widget.focus(); } });
+  app.on("second-instance", (_e, argv) => {
+    if (widget){ widget.show(); widget.focus(); }
+    // opened again by the work-start task while already running: ask now if it's due
+    if (argv.includes("--work-start")) checkWorkHours();
+  });
   // Groups both windows under the app's own taskbar icon instead of Electron's.
   app.setAppUserModelId("com.projecttimetracker.app");   // = build.appId, so installed shortcuts group with the app
   app.whenReady().then(async () => {
@@ -800,6 +1045,9 @@ else {
     powerMonitor.on("lock-screen", () => { if (timerRunning()) beat(); });
     powerMonitor.on("resume", () => { checkStale(store.readHeartbeat()); if (timerRunning()) beat(); });
     for (const ev of ["display-metrics-changed", "display-added", "display-removed"]) screen.on(ev, onDisplaysChanged);
+    powerMonitor.on("resume", () => setTimeout(checkWorkHours, 3000));
+    powerMonitor.on("unlock-screen", () => setTimeout(checkWorkHours, 1500));
+    setTimeout(checkWorkHours, 3000);          // work day already started when the app opens? ask
   });
   app.on("before-quit", () => { if (store && timerRunning()) beat(); flush(); });
   app.on("will-quit", () => { flush(); stopWatch(); stopScanner(); });

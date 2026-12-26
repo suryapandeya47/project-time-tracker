@@ -9,7 +9,7 @@ Pick the style in the tracker window (☰), in the bar at the top: **Widget: Tas
 - **Taskbar button** (default): a START/STOP bar sitting on the Windows taskbar, so it doesn't cover other apps.
   - While running it shows `■ STOP` and the time. Hover over it to see the project and charge code.
   - When you stop, the charge-code list pops up above it. Pick a code (and a project for direct codes), then click START. The list closes again.
-  - **▲** (shown next to START) opens or closes the list, for example to reach **☰ Tracker** and **✕**. Clicking elsewhere or pressing Esc closes it. While running the bar is just STOP and the time: stop to change the code.
+  - **▲** (next to START and STOP) opens or closes the list, for example to switch the code mid-timer or to reach **☰ Tracker**, **ⓘ** and **✕**. Clicking elsewhere or pressing Esc closes it.
   - Drag the bar to slide it along the taskbar; it remembers the spot. It never sits on the taskbar's icons: dropped on them, it snaps to the nearest free gap, and if opening apps makes the icons grow under it, it moves aside (and returns once there's room). It stays visible over full-screen apps.
 - **Round widget**: the original floating round button with the list below it.
 
@@ -42,6 +42,14 @@ The command points at this project folder. If you move the folder, run `npm link
 ```powershell
 npm unlink -g project-time-tracker
 ```
+
+## Work hours (version 2.1)
+
+In the tracker window, the **Work hours** card sets your shift (for example 7:00 AM – 4:00 PM, or 8:00 AM – 5:00 PM; overnight shifts work too) and your work days. Settings are saved per computer.
+
+- **Start of the work day:** the tracker opens by itself (a Windows Task Scheduler entry for your user, no admin rights; if the PC was off or asleep it opens as soon as you're back) and asks **"Which project are you working on?"** It pre-selects what you worked on last; **Start timer** starts it, **Not now** closes it. It asks once a day, and only if no timer is running.
+- **End of the shift:** if a timer is still running, it's paused at the end time, and a notification and a window ask **"Are you still working?"**: **Yes, keep tracking** carries on from the end time (no minutes lost); **No, I'm done** leaves it stopped. Timers you start after your shift ends (overtime) aren't paused.
+- Turning **Use work hours** off removes the scheduled task.
 
 ## Your default charge codes and project titles
 

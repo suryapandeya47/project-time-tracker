@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 
 const NAME = "Project Time Tracker";
-const APP_FILES = ["package.json", "main.js", "preload.js", "storage.js", "report-core.js", "index.html", "widget.html", "splash.html", "icon.ico"];
+const APP_FILES = ["package.json", "main.js", "preload.js", "storage.js", "report-core.js", "index.html", "widget.html", "splash.html", "ask.html", "icon.ico"];
 
 const root = __dirname;
 const runtime = path.join(root, "node_modules", "electron", "dist");
