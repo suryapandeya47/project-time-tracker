@@ -50,6 +50,10 @@ In the tracker window, the **Work hours** card sets your shift (for example 7:00
 - **Start of the work day:** the tracker opens by itself (a Windows Task Scheduler entry for your user, no admin rights; if the PC was off or asleep it opens as soon as you're back) and asks **"Which project are you working on?"** It pre-selects what you worked on last; **Start timer** starts it, **Not now** closes it. It asks once a day, and only if no timer is running.
 - **End of the shift:** if a timer is still running, it's paused at the end time, and a notification and a window ask **"Are you still working?"**: **Yes, keep tracking** carries on from the end time (no minutes lost); **No, I'm done** leaves it stopped. Timers you start after your shift ends (overtime) aren't paused.
 - Turning **Use work hours** off removes the scheduled task.
+- **No timer for 15 minutes:** a window asks **"Start the timer?"** (same pickers, last project and code pre-selected). Only time you're at the PC counts (a lock, or 5 minutes without mouse/keyboard, restarts the count); with work hours on, only during your shift. **Not now** asks again after another 15 minutes. Turn it off or change the minutes in the Work hours card (it works with work hours off too).
+- Once set up, the card shows a summary of your hours; click **Edit work hours** to change them (**Cancel** keeps the saved ones).
+
+The cards below **New project** (Work hours, Project titles, Add time manually, Charge codes) fold open and closed with a click on their title; the app remembers which ones you keep open.
 
 ## Your default charge codes and project titles
 

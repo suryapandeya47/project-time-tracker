@@ -105,6 +105,21 @@
   .modal p{margin:0 0 16px;color:var(--muted)}
   .modal .btns{display:flex;gap:8px;flex-wrap:wrap}
   .modal .btns button:first-child{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  /* collapsible cards (below New project) */
+  .card[data-collapse] > h2{cursor:pointer;user-select:none;display:flex;align-items:center;gap:8px;margin:0}
+  .card[data-collapse] > h2::before{content:"▾";font-size:16px;line-height:1;width:14px;text-align:center;transition:transform .15s}
+  .card[data-collapse].collapsed > h2::before{transform:rotate(-90deg)}
+  .card[data-collapse] > h2:hover{color:var(--ink)}
+  .card[data-collapse] > h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  .card[data-collapse]:not(.collapsed) > h2{margin-bottom:12px}
+  .card[data-collapse].collapsed > :not(h2){display:none!important}
+  .whsum{font-size:14px;line-height:1.5;margin-bottom:12px}
+  .whsum b{font-size:16px}
+  .whsum ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
+  #whEdit{width:100%}
+  .whbtns{margin-top:16px}
+  .whidle{flex-wrap:wrap;gap:6px;margin-top:14px}
+  .whbtns .primary{margin-top:0;flex:1}
   .whdays button{padding:6px 0;font-size:12px;font-weight:600}
   #whBody.off{opacity:.5}
   .modal .box.pedit{width:min(420px,100%)}
@@ -202,8 +217,14 @@
     </form>
    </section>
 
-   <section class="card" id="whCard">
+   <section class="card" id="whCard" data-collapse="workhours">
     <h2>Work hours</h2>
+    <!-- once set up: a summary and an Edit button; the fields only open on Edit -->
+    <div id="whView" hidden>
+      <div class="whsum" id="whSumText"></div>
+      <button type="button" id="whEdit">Edit work hours</button>
+    </div>
+    <div id="whForm">
     <label class="row" style="font-weight:600;margin-top:0"><input id="whOn" type="checkbox" style="width:auto"> Use work hours</label>
     <div id="whBody">
       <div class="row">
@@ -221,11 +242,20 @@
       <label class="row" style="font-weight:400;align-items:flex-start"><input id="whEndChk" type="checkbox" style="width:auto;margin-top:3px">
         <span>When my shift ends, pause a running timer and ask if I'm still working</span></label>
     </div>
-    <button class="primary" type="button" id="whSave">Save work hours</button>
+    <label class="row whidle" style="font-weight:400;align-items:center"><input id="whIdle" type="checkbox" style="width:auto">
+      <span>Remind me to start the timer after</span>
+      <input id="whIdleMin" type="number" min="1" max="240" step="1" value="15" style="width:64px;padding:5px 6px">
+      <span>minutes without one</span></label>
+    <div class="hint" id="whIdleHint">Only while you're at the PC; with work hours on, only during your shift.</div>
+    <div class="row whbtns">
+      <button class="primary" type="button" id="whSave">Save work hours</button>
+      <button type="button" id="whCancel" hidden>Cancel</button>
+    </div>
+    </div>
     <div class="hint" id="whMsg" role="status"></div>
    </section>
 
-   <section class="card">
+   <section class="card" data-collapse="titles">
     <h2>Project titles</h2>
     <div class="codes" id="titleList"></div>
     <form id="titleForm" autocomplete="off">
@@ -239,7 +269,7 @@
     </form>
    </section>
 
-   <section class="card">
+   <section class="card" data-collapse="manual">
     <h2>Add time manually (HOL / VAC / corrections)</h2>
     <form id="manForm" autocomplete="off">
       <label for="mDate">Date</label>
@@ -256,7 +286,7 @@
     </form>
    </section>
 
-   <section class="card">
+   <section class="card" data-collapse="codes">
     <h2>Charge codes</h2>
     <div class="codes" id="codeList"></div>
     <form id="codeForm" autocomplete="off">
@@ -865,34 +895,84 @@ function whDaysText(days){
   return [1, 2, 3, 4, 5, 6, 0].filter(d => days.includes(d)).map(d => DAY_NAMES[d]).join(", ");
 }
 function whSummary(w){
-  if (!w.enabled) return "Work hours are off.";
+  const idle = w.idleRemind ? ` You're reminded to start the timer after ${w.idleMinutes} minute${w.idleMinutes === 1 ? "" : "s"} without one.` : "";
+  if (!w.enabled) return "Work hours are off." + idle;
   const parts = [`${hmText(w.start)} – ${hmText(w.end)}, ${whDaysText(w.days)}.`];
   if (w.autoStart) parts.push(`The tracker opens at ${hmText(w.start)} and asks what you're working on.`);
   if (w.endCheck) parts.push(`At ${hmText(w.end)} a running timer is paused and you're asked if you're still working.`);
-  return parts.join(" ");
+  return parts.join(" ") + idle;
 }
-function whShow(w){
+// Once work hours are on, the card shows a summary and an Edit button; the fields only open on Edit.
+let whSaved = null;                    // the settings as last saved
+function whFill(w){
   $("whOn").checked = w.enabled; $("whStart").value = w.start; $("whEnd").value = w.end;
   $("whAuto").checked = w.autoStart; $("whEndChk").checked = w.endCheck;
+  $("whIdle").checked = w.idleRemind; $("whIdleMin").value = w.idleMinutes;
   document.querySelectorAll("#whDays button").forEach(b => b.classList.toggle("on", w.days.includes(+b.dataset.d)));
   $("whBody").classList.toggle("off", !w.enabled);
-  $("whMsg").textContent = whSummary(w);
+}
+function whSummaryHtml(w){
+  const items = [];
+  if (w.autoStart) items.push(`Opens at ${esc(hmText(w.start))} and asks which project you're working on`);
+  if (w.endCheck) items.push(`At ${esc(hmText(w.end))} a running timer is paused and you're asked if you're still working`);
+  if (w.idleRemind) items.push(`Reminds you to start the timer after ${esc(w.idleMinutes)} minute${w.idleMinutes === 1 ? "" : "s"} without one`);
+  return `<b>${esc(hmText(w.start))} – ${esc(hmText(w.end))}</b><br>${esc(whDaysText(w.days))}` +
+    (items.length ? `<ul>${items.map(i => `<li>${i}</li>`).join("")}</ul>` : "");
+}
+/** editing: show the fields (with Cancel when there are saved hours to go back to); else the summary */
+function whMode(editing){
+  const setUp = !!(whSaved && whSaved.enabled);
+  const view = setUp && !editing;
+  $("whView").hidden = !view;
+  $("whForm").hidden = view;
+  $("whCancel").hidden = !setUp;
+  if (view) $("whSumText").innerHTML = whSummaryHtml(whSaved);
+}
+function whShow(w){
+  whSaved = w;
+  whFill(w);
+  whMode(false);
+  $("whMsg").textContent = w.enabled ? "" : whSummary(w);
 }
 document.querySelectorAll("#whDays button").forEach(b => b.onclick = () => b.classList.toggle("on"));
 $("whOn").onchange = () => $("whBody").classList.toggle("off", !$("whOn").checked);
+$("whEdit").onclick = () => { whFill(whSaved); whMode(true); $("whMsg").textContent = ""; $("whStart").focus(); };
+$("whCancel").onclick = () => { whFill(whSaved); whMode(false); $("whMsg").textContent = ""; };
 $("whSave").onclick = async () => {
   if (!(window.desktop && window.desktop.workHours)) return;
   const w = { enabled: $("whOn").checked, start: $("whStart").value, end: $("whEnd").value,
     days: [...document.querySelectorAll("#whDays button.on")].map(b => +b.dataset.d),
-    autoStart: $("whAuto").checked, endCheck: $("whEndChk").checked };
+    autoStart: $("whAuto").checked, endCheck: $("whEndChk").checked,
+    idleRemind: $("whIdle").checked, idleMinutes: Number($("whIdleMin").value) };
   $("whSave").disabled = true; $("whMsg").textContent = "Saving…";
   const r = await window.desktop.workHours.set(w);
   $("whSave").disabled = false;
-  if (r.settings) whShow(r.settings);
-  $("whMsg").textContent = r.ok ? "Saved. " + whSummary(r.settings) : r.error;
+  if (!r.ok){ $("whMsg").textContent = r.error; return; }       // stay in edit mode to fix it
+  whShow(r.settings);
+  $("whMsg").textContent = r.settings.enabled ? "Saved." : "Saved. " + whSummary(r.settings);
 };
 if (window.desktop && window.desktop.workHours) window.desktop.workHours.get().then(whShow);
 else $("whCard").hidden = true;      // opened as a plain web page: no desktop features
+
+// ---------- collapsible cards below New project (open / closed remembered on this PC) ----------
+(function collapsibleCards(){
+  const KEY = "timeTracker.openCards";
+  let open = {};
+  try { open = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+  document.querySelectorAll(".card[data-collapse]").forEach(card => {
+    const key = card.dataset.collapse, h = card.querySelector(":scope > h2");
+    const set = isOpen => { card.classList.toggle("collapsed", !isOpen); h.setAttribute("aria-expanded", String(isOpen)); };
+    h.setAttribute("role", "button"); h.tabIndex = 0;
+    set(!!open[key]);                                   // collapsed until you open it
+    const toggle = () => {
+      const isOpen = card.classList.contains("collapsed");
+      set(isOpen); open[key] = isOpen;
+      try { localStorage.setItem(KEY, JSON.stringify(open)); } catch {}
+    };
+    h.addEventListener("click", toggle);
+    h.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); toggle(); } });
+  });
+})();
 
 // ---------- About: name, version, copyright (from package.json via the main process) ----------
 async function showAbout(){

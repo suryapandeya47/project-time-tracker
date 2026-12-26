@@ -32,7 +32,7 @@
 <body>
 <!-- start of the work day -->
 <section id="start" hidden>
-  <h1>Which project are you working on?</h1>
+  <h1 id="startTitle">Which project are you working on?</h1>
   <p class="sub" id="startSub">Your work day has started.</p>
   <div class="seg" id="seg">
     <button type="button" data-c="DIRECT">DIRECT</button>
@@ -66,7 +66,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const core = window.ReportCore, desk = window.desktop;
-const kind = new URLSearchParams(location.search).get("kind") === "end" ? "end" : "start";
+const kind = ["end", "idle"].includes(new URLSearchParams(location.search).get("kind")) ? new URLSearchParams(location.search).get("kind") : "start";
 const fmtHm = t => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const hmText = s => { const [h, m] = s.split(":").map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return fmtHm(d); };
 let data = null, cat = "DIRECT", code = "", proj = "";
@@ -86,7 +86,10 @@ function setErr(m){ $("err").textContent = m || ""; $("err").hidden = !m; }
 
 async function bootStart(info){
   $("start").hidden = false;
-  $("startSub").textContent = `Your work day started at ${hmText(info.start)}. Pick what you're working on to start the timer.`;
+  if (kind === "idle"){             // reminder: nothing timed for a while
+    $("startTitle").textContent = "Start the timer?";
+    $("startSub").textContent = `No timer has been running for ${info.idleMinutes} minute${info.idleMinutes === 1 ? "" : "s"}. Pick what you're working on to start one.`;
+  } else $("startSub").textContent = `Your work day started at ${hmText(info.start)}. Pick what you're working on to start the timer.`;
   // pre-select what you worked on last
   const last = [...data.entries].sort((a, b) => b.end - a.end).find(e => e.code && data.codes.some(c => c.id === e.code && !c.leave));
   if (last){
@@ -121,7 +124,7 @@ function bootEnd(info){
 (async function boot(){
   if (desk.defaults) core.setDefaults(await desk.defaults());
   data = (await desk.data.load(null)).state;
-  desk.data.onChanged(state => { data = state; if (kind === "start") render(); });
+  desk.data.onChanged(state => { data = state; if (kind !== "end") render(); });
   const info = await desk.ask.info();
   if (kind === "end") bootEnd(info); else await bootStart(info);
   document.addEventListener("keydown", e => { if (e.key === "Escape") desk.ask.close(); });

@@ -642,7 +642,7 @@ function resolveRecover(choice){
 //  - end of the shift: a timer still running is paused at the end time and the user is asked
 //    "Are you still working?" (Yes resumes from the end time, so no minutes are lost)
 // =====================================================================
-const WH_DEFAULT = { enabled: false, start: "08:00", end: "17:00", days: [1, 2, 3, 4, 5], autoStart: true, endCheck: true };
+const WH_DEFAULT = { enabled: false, start: "08:00", end: "17:00", days: [1, 2, 3, 4, 5], autoStart: true, endCheck: true, idleRemind: true, idleMinutes: 15 };
 const TASK_NAME = process.env.TIME_TRACKER_TASK_NAME || "Project Time Tracker - work start";
 const WH_CHECK_MS = 20 * 1000;
 const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -656,6 +656,7 @@ function getWorkHours(){
   if (!HM_RE.test(w.start)) w.start = WH_DEFAULT.start;
   if (!HM_RE.test(w.end)) w.end = WH_DEFAULT.end;
   w.days = Array.isArray(w.days) ? [...new Set(w.days.map(Number).filter(d => d >= 0 && d <= 6))].sort() : WH_DEFAULT.days;
+  w.idleMinutes = Math.min(240, Math.max(1, Math.round(Number(w.idleMinutes) || WH_DEFAULT.idleMinutes)));
   return w;
 }
 /** The shift that matters at `now` (today's, or yesterday's for an overnight shift), or null. */
@@ -764,7 +765,7 @@ function notify(title, body){
 /** The start-of-day / end-of-shift question, as a small window on top of everything. */
 function showAsk(kind){
   if (askWin && !askWin.isDestroyed()) askWin.close();
-  const w = 440, h = kind === "start" ? 400 : 215, wa = screen.getPrimaryDisplay().workArea;
+  const w = 440, h = kind === "end" ? 215 : 400, wa = screen.getPrimaryDisplay().workArea;
   askWin = new BrowserWindow({
     x: Math.round(wa.x + (wa.width - w) / 2), y: Math.round(wa.y + (wa.height - h) / 2), width: w, height: h,
     resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
@@ -776,6 +777,7 @@ function showAsk(kind){
   askWin.once("ready-to-show", () => { if (askWin && !askWin.isDestroyed()){ askWin.show(); askWin.focus(); askWin.flashFrame(true); } });
   askWin.on("closed", () => { askWin = null; });
   if (kind === "start") notify("Your work day has started", "Which project are you working on?");
+  if (kind === "idle") notify("No timer is running", `Nothing has been timed for ${getWorkHours().idleMinutes} minute${getWorkHours().idleMinutes === 1 ? "" : "s"}. Start the timer?`);
 }
 
 // ---- Windows Task Scheduler: open the app at the start of the work day ----
@@ -831,8 +833,12 @@ async function setWorkHours(input){
   if (w.start === w.end) return { ok: false, error: "Start and end can't be the same time." };
   w.days = [...new Set((w.days || []).map(Number).filter(d => d >= 0 && d <= 6))].sort();
   if (w.enabled && !w.days.length) return { ok: false, error: "Pick at least one work day." };
-  w.enabled = !!w.enabled; w.autoStart = !!w.autoStart; w.endCheck = !!w.endCheck;
-  const clean = { enabled: w.enabled, start: w.start, end: w.end, days: w.days, autoStart: w.autoStart, endCheck: w.endCheck };
+  w.enabled = !!w.enabled; w.autoStart = !!w.autoStart; w.endCheck = !!w.endCheck; w.idleRemind = !!w.idleRemind;
+  const mins = Math.round(Number(w.idleMinutes));
+  if (w.idleRemind && !(mins >= 1 && mins <= 240)) return { ok: false, error: "Reminder minutes must be between 1 and 240." };
+  w.idleMinutes = mins >= 1 && mins <= 240 ? mins : WH_DEFAULT.idleMinutes;
+  const clean = { enabled: w.enabled, start: w.start, end: w.end, days: w.days, autoStart: w.autoStart, endCheck: w.endCheck,
+    idleRemind: w.idleRemind, idleMinutes: w.idleMinutes };
   // a change takes effect today: the start question can come again, but a shift whose end has
   // already passed doesn't pause the timer you're running right now
   const sh = currentShift(clean);
@@ -845,6 +851,28 @@ async function setWorkHours(input){
 }
 setInterval(checkWorkHours, WH_CHECK_MS);
 
+// ---- "No timer for 15 minutes: start one?" ----
+// Counts only time you're at the PC with nothing being timed: a lock, or 5 minutes without mouse /
+// keyboard input, restarts the count; with work hours on, only inside your shift. After "Not now"
+// it asks again once the same time has passed.
+const AWAY_SECONDS = 5 * 60;
+let stoppedSince = Date.now(), screenLocked = false;
+function checkIdleReminder(){
+  if (!store || !S.state) return;
+  const w = getWorkHours(), now = Date.now();
+  if (!w.idleRemind || core.runningTimer(S.state)) { stoppedSince = now; return; }
+  const away = screenLocked || (!process.env.TIME_TRACKER_IGNORE_AWAY && powerMonitor.getSystemIdleTime() >= AWAY_SECONDS);
+  const sh = w.enabled ? currentShift(w, now) : null;
+  const offShift = w.enabled && !(sh && now >= sh.start && now < sh.end);
+  if (away || offShift || (askWin && !askWin.isDestroyed()) || S.recover) { stoppedSince = now; return; }
+  if (now - stoppedSince >= w.idleMinutes * 60000) {
+    stoppedSince = now;
+    store.log(`no timer for ${w.idleMinutes} min: asking to start one`);
+    showAsk("idle");
+  }
+}
+setInterval(checkIdleReminder, WH_CHECK_MS);
+
 // =====================================================================
 // IPC
 // =====================================================================
@@ -856,7 +884,7 @@ ipcMain.handle("workhours:get", () => getWorkHours());
 ipcMain.handle("workhours:set", (_e, w) => setWorkHours(w));
 ipcMain.handle("ask:info", () => {
   const w = getWorkHours(), sh = currentShift(w);
-  return { paused, start: w.start, end: w.end, shiftEnd: sh ? sh.end : null };
+  return { paused, start: w.start, end: w.end, shiftEnd: sh ? sh.end : null, idleMinutes: w.idleMinutes };
 });
 ipcMain.handle("ask:start", (_e, projectId, code) => {
   const r = startTimerNow(projectId, code);
@@ -1047,6 +1075,9 @@ else {
     for (const ev of ["display-metrics-changed", "display-added", "display-removed"]) screen.on(ev, onDisplaysChanged);
     powerMonitor.on("resume", () => setTimeout(checkWorkHours, 3000));
     powerMonitor.on("unlock-screen", () => setTimeout(checkWorkHours, 1500));
+    powerMonitor.on("lock-screen", () => { screenLocked = true; });
+    powerMonitor.on("unlock-screen", () => { screenLocked = false; stoppedSince = Date.now(); });
+    powerMonitor.on("resume", () => { stoppedSince = Date.now(); });
     setTimeout(checkWorkHours, 3000);          // work day already started when the app opens? ask
   });
   app.on("before-quit", () => { if (store && timerRunning()) beat(); flush(); });
